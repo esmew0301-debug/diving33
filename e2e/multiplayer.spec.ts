@@ -349,4 +349,125 @@ test("L/M/N/P — team totals, privacy during play, host waits for all four grou
     const bg = await p.evaluate(() => getComputedStyle(document.body).backgroundColor);
     expect(bg).toBe("rgb(31, 134, 209)");
   }
+
+  // RESTART from the final-results screen: the host and players on the results / dive-log screens all go home
+  await host.getByRole("button", { name: "Restart" }).click();
+  await host.getByRole("button", { name: "Yes, restart" }).click();
+  await expectHomepage(host);
+  await expectHomepage(g1[0]);
+  await expectHomepage(g1[1]);
+});
+
+/** The very first HOST / PLAYER screen, at "/", with no stored diver and no host access. */
+async function expectHomepage(p: Page) {
+  await expect(p.getByRole("button", { name: /PLAYER/ })).toBeVisible({ timeout: 10000 });
+  await expect(p.getByRole("link", { name: /HOST/ })).toBeVisible();
+  await expect(p.getByText("Who is diving in?")).toBeVisible();
+  expect(new URL(p.url()).pathname).toBe("/");
+  expect(await p.evaluate(() => localStorage.getItem("oceandive.diver.v1"))).toBeNull();
+  expect((await p.request.get("/api/host/state")).status()).toBe(401);
+}
+
+async function hostCounts(request: APIRequestContext) {
+  const st = await (await request.get("/api/host/state")).json();
+  return st.groups.map((x: { members: number; started: boolean; finished: boolean }) => [x.members, x.started, x.finished]);
+}
+
+test("R — host RESTART: confirm popup, cancel changes nothing, confirm wipes everything and sends EVERYONE to the HOST / PLAYER homepage", async ({ browser, request }) => {
+  await freshGame(request);
+  const host = await newPage(browser);
+  await host.goto("/host");
+  await host.fill("#host-pw", PW);
+  await host.press("#host-pw", "Enter");
+  await expect(host.getByText("The game is open")).toBeVisible();
+  // the RESTART button is host-only
+  await expect(host.getByRole("button", { name: "Restart" })).toBeVisible();
+
+  // players across all four groups; groups 1 and 2 dive and score different depths
+  const p1 = await player(browser, 1, "Ari");
+  const p2 = await player(browser, 2, "Bea", true);
+  const p3 = await player(browser, 3, "Cy");
+  const b4 = await bot(request, 4, "Dot");
+  const waiting = await newPage(browser, true); // chose PLAYER, still on the group-selection screen
+  await waiting.goto("/");
+  await waiting.getByRole("button", { name: /PLAYER/ }).click();
+  await expect(waiting.getByText("Choose your group")).toBeVisible();
+  for (const p of [p1, p2, p3, waiting]) await expect(p.getByRole("button", { name: "Restart" })).toHaveCount(0);
+
+  await p1.getByRole("button", { name: "Start game" }).click();
+  await answerUI(p1, ANSWERS[0]);
+  await expect(myDepth(p1)).toHaveText("30 M");
+  await expect(p1.getByText("Question 2/7")).toBeVisible({ timeout: 8000 });
+  await p2.getByRole("button", { name: "Start game" }).click();
+  await waitOpen(p2);
+  await toSecond(request, p2, 12);
+  await answerUI(p2, ANSWERS[0]);
+  await expect(myDepth(p2)).toHaveText("20 M");
+  await answerUI(p1, "wrong answer");
+  await expect(p1.getByTestId("fb-wrong")).toBeVisible();
+  const oldP1 = await stateOf(p1);
+  const oldToken = await p1.evaluate(() => JSON.parse(localStorage.getItem("oceandive.diver.v1")!).token as string);
+  await expect(host.getByText("The challenge is in progress")).toBeVisible({ timeout: 5000 });
+  const before = await hostCounts(request);
+
+  // CANCEL: popup closes, nothing changes
+  await host.getByRole("button", { name: "Restart" }).click();
+  const dlg = host.getByRole("dialog", { name: "ARE YOU SURE?" });
+  await expect(dlg).toBeVisible();
+  await expect(dlg).toContainText("Restarting will permanently clear all players, team scores, answer history, and game progress. This action cannot be undone.");
+  await dlg.getByRole("button", { name: "Cancel" }).click();
+  await expect(dlg).toHaveCount(0);
+  expect(await hostCounts(request)).toEqual(before);
+  expect((await stateOf(p1)).me.personalDepth).toBe(30);
+  await expect(host.getByText("The challenge is in progress")).toBeVisible();
+
+  // YES, RESTART
+  await host.getByRole("button", { name: "Restart" }).click();
+  await host.getByRole("button", { name: "Yes, restart" }).click();
+  // everyone — host included — is back on the original HOST / PLAYER homepage, without refreshing
+  for (const p of [host, p1, p2, p3, waiting]) await expectHomepage(p);
+  await expect(p1.locator("#answer")).toHaveCount(0);
+  await expect(p1.getByTestId("my-depth")).toHaveCount(0);
+
+  // the database is clean: fresh closed game, new session id, empty groups, host logged out
+  expect((await request.get("/api/host/state")).status()).toBe(401);
+  const fresh = await (await request.get("/api/state", { headers: { "x-diver-token": oldToken } })).json();
+  expect(fresh.session.id).not.toBe(oldP1.session.id);
+  expect(fresh).toMatchObject({ me: null, group: null, leaderboard: null, session: { opened: false, groupsFinished: 0 } });
+  expect(fresh.groupsOverview.map((x: { members: number; started: boolean }) => [x.members, x.started])).toEqual([[0, false], [0, false], [0, false], [0, false]]);
+
+  // old-session requests can't touch the new game
+  const h = { "x-diver-token": oldToken };
+  expect((await request.post("/api/answer", { headers: h, data: { questionId: oldP1.question.id, answer: ANSWERS[1] } })).status()).toBe(401);
+  expect((await request.post("/api/start", { headers: h })).status()).toBe(401);
+  expect((await request.get("/api/history", { headers: h })).status()).toBe(401);
+  expect((await b4.answer(oldP1.question.id, ANSWERS[1])).status()).toBe(401);
+  expect((await request.post("/api/join", { headers: h, data: { groupNumber: 1, name: "Ari" } })).status()).toBe(409); // not open
+  expect((await request.post("/api/host/restart")).status()).toBe(401);
+  expect((await request.post("/api/host/new-game")).status()).toBe(401);
+
+  // refresh: old data doesn't come back
+  await p1.reload();
+  await expectHomepage(p1);
+  await p1.getByRole("button", { name: /PLAYER/ }).click();
+  await expect(p1.getByText("Waiting for the host to open the game")).toBeVisible();
+
+  // the host must log in again; then a brand-new game works normally
+  await host.getByRole("link", { name: /HOST/ }).click();
+  await expect(host.locator("#host-pw")).toBeVisible();
+  await host.fill("#host-pw", PW);
+  await host.press("#host-pw", "Enter");
+  await expect(host.getByText("The game is open")).toBeVisible();
+  await expect(p1.getByText("Choose your group")).toBeVisible({ timeout: 8000 });
+  await p1.locator(".tile", { hasText: "3" }).first().click();
+  await p1.getByRole("button", { name: "Join group" }).click();
+  await p1.fill("#name", "Ari2");
+  await p1.getByRole("button", { name: "Confirm" }).click();
+  await expect(p1.getByRole("heading", { name: "Group 3" })).toBeVisible();
+  await p1.getByRole("button", { name: "Start game" }).click();
+  await answerUI(p1, ANSWERS[0]);
+  await expect(myDepth(p1)).toHaveText("30 M");
+  const now = await stateOf(p1);
+  expect(now.group.teamDepth).toBe(30);
+  expect(now.group.members).toHaveLength(1);
 });

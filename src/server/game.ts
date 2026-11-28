@@ -101,9 +101,15 @@ export function hashToken(token: string): string {
 const SESSION_COLS = "id, group_count, group_capacity, created_at, opened_at, revealed_at";
 const GROUP_COLS = "id, session_id, group_number, capacity, started_at, current_index, question_started_at, finished_at";
 
-async function loadCurrent(q: Queryable, lock = false): Promise<SessionRow | null> {
+/**
+ * `lock`: true = FOR UPDATE; "key-share" = FOR KEY SHARE, held by gameplay writes so a host RESTART
+ * (which deletes the session) waits for them, and they wait for it — they never interleave. KEY SHARE
+ * doesn't conflict with the `version = version + 1` updates, so concurrent writers can't deadlock.
+ */
+async function loadCurrent(q: Queryable, lock: boolean | "key-share" = false): Promise<SessionRow | null> {
+  const suffix = lock === "key-share" ? " for key share" : lock ? " for update" : "";
   const rows = await q.query<SessionRow & Record<string, unknown>>(
-    `select ${SESSION_COLS} from sessions where is_current order by created_at desc limit 1${lock ? " for update" : ""}`,
+    `select ${SESSION_COLS} from sessions where is_current order by created_at desc limit 1${suffix}`,
   );
   return rows[0] ?? null;
 }
@@ -158,6 +164,31 @@ export async function newGame(cfg: NewGameConfig = {}) {
   return db.tx(async (q) => {
     await q.query("select pg_advisory_xact_lock(777001)");
     return createSessionRow(q, cfg);
+  });
+}
+
+/**
+ * Host RESTART: wipe ALL gameplay data and start over as if the site had never been used.
+ *
+ * One transaction, atomically:
+ *  - deletes every game session row; ON DELETE CASCADE removes all groups (rosters, round clocks,
+ *    finished/locked state), participants (names, tokens), answers, dive_results (depths) and
+ *    dive_attempts (answer history) — the archived games from older "new game" resets as well;
+ *  - logs out EVERY host session (the host must enter the password again);
+ *  - creates one fresh, CLOSED game with a new session id (students wait until a host logs in).
+ * Questions, settings and the schema are untouched. Old diver tokens are bound to the deleted
+ * session, so an old tab can't rejoin, answer or re-create a score. Concurrent writes either commit
+ * before the wipe (and are wiped with it) or wait and then find no session (rejected).
+ */
+export async function restartGame(): Promise<{ sessionId: string }> {
+  const db = await getDb();
+  return db.tx(async (q) => {
+    await q.query("select pg_advisory_xact_lock(777001)");
+    await q.query(`select id from sessions for update`);
+    await q.query(`delete from sessions`);
+    await q.query(`delete from host_sessions`);
+    const s = await createSessionRow(q, { open: false });
+    return { sessionId: s.id };
   });
 }
 
@@ -340,7 +371,7 @@ export async function startGame(token: string | null): Promise<{ ok: true }> {
   const db = await getDb();
   const t = now();
   return db.tx(async (q) => {
-    const s = await loadCurrent(q);
+    const s = await loadCurrent(q, "key-share");
     if (!s) throw new GameError("no_session", "The game is not open.", 409);
     const p = await participantByToken(q, token, s.id);
     if (!p) throw new GameError("not_joined", "Your diver slot was not found. Please join your group again.", 401);
@@ -372,7 +403,7 @@ export async function submitAnswer(token: string | null, questionId: unknown, an
   await tick(db);
   const t = now();
   return db.tx(async (q) => {
-    const s = await loadCurrent(q);
+    const s = await loadCurrent(q, "key-share");
     if (!s) throw new GameError("no_session", "The game is not open.", 409);
     const p = await participantByToken(q, token, s.id);
     if (!p) throw new GameError("not_joined", "Your diver slot was not found. Please join your group again.", 401);

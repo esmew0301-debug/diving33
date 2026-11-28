@@ -213,5 +213,22 @@ await late.locator(".tile", { hasText: "2" }).first().click();
 await wait(200);
 await shot(late, "20-group-started-mobile");
 
+// 7. Host RESTART: popup (cancel, then confirm) → everyone back on the HOST / PLAYER homepage
+await hostPhone.getByRole("button", { name: "Restart" }).click();
+await hostPhone.waitForSelector("text=ARE YOU SURE?");
+await wait(300);
+await shot(hostPhone, "21-restart-confirm-mobile");
+await hostPhone.getByRole("button", { name: "Cancel" }).click();
+await host.getByRole("button", { name: "Restart" }).click();
+await host.waitForSelector("text=ARE YOU SURE?");
+await wait(300);
+await shot(host, "21-restart-confirm-desktop");
+await host.getByRole("button", { name: "Yes, restart" }).click();
+for (const [p, name] of [[host, "22-after-restart-host-desktop"], [hostPhone, "22-after-restart-host-mobile"], [deskP, "22-after-restart-player-desktop"], [phoneA, "22-after-restart-player-mobile"], [late, "22-after-restart-late-mobile"]]) {
+  await p.waitForSelector("text=Who is diving in?", { timeout: 15000 });
+  await wait(700);
+  await shot(p, name);
+}
+
 console.log(errors.length ? `\nISSUES:\n${errors.join("\n")}` : "\nNo console errors, no horizontal overflow.");
 await browser.close();

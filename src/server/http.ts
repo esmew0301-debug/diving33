@@ -10,11 +10,11 @@ const buckets = new Map<string, { tokens: number; at: number }>();
  * otherwise by IP — a whole classroom often shares ONE public IP behind campus Wi-Fi, so
  * IP-only limits must stay generous.
  */
-export function rateLimit(req: NextRequest, key: string, perMinute: number, perIpMinute = perMinute * 20): boolean {
+export function rateLimit(req: NextRequest, key: string, perMinute: number, perIpMinute = perMinute * 20, anonPerIpMinute = perMinute): boolean {
   const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || req.headers.get("x-real-ip") || "local";
   const token = diverToken(req);
   if (token && !take(`${key}:t:${token.slice(0, 16)}`, perMinute)) return false;
-  return take(`${key}:ip:${ip}`, token ? perIpMinute : perMinute);
+  return take(`${key}:ip:${ip}`, token ? perIpMinute : anonPerIpMinute);
 }
 
 function take(id: string, perMinute: number): boolean {

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Leaderboard, VISUAL_SCALE, winnerBanner } from "@/components/Game";
 import OceanScene from "@/components/OceanScene";
-import { SubIcon } from "@/components/PixelBits";
+import { Modal, SubIcon } from "@/components/PixelBits";
 import { POLL_MS } from "@/lib/config";
 import type { HostState } from "@/lib/types";
 
@@ -27,8 +27,12 @@ async function hostFetch<T>(path: string, init?: { method?: string; body?: unkno
   return { ok: res.ok, status: res.status, data: data as T & { error?: string } };
 }
 
+/** Full page load of "/": the very first HOST / PLAYER screen, exactly as on a first visit. */
+const goHome = () => window.location.replace("/");
+
 export default function HostPage() {
   const [auth, setAuth] = useState<Auth>("checking");
+  const wasIn = useRef(false);
   const [state, setState] = useState<HostState | null>(null);
   const [offline, setOffline] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -41,9 +45,13 @@ export default function HostPage() {
       const r = await hostFetch<HostState & { code?: string }>("/api/host/state");
       setProblem(r.data.code === "db_not_configured" || r.data.code === "db_unreachable" ? (r.data.error ?? null) : null);
       if (r.status === 401) {
+        // Logged out while this screen was open (a host pressed RESTART, possibly in another tab):
+        // the game was wiped, so go back to the homepage like every player does.
+        if (wasIn.current) return goHome();
         setAuth("login");
         setState(null);
       } else if (r.ok) {
+        wasIn.current = true;
         setAuth("in");
         setState(r.data);
       }
@@ -97,8 +105,9 @@ export default function HostPage() {
           </div>
         )}
         {auth === "login" && <Login onIn={refresh} />}
-        {auth === "in" && state && !revealed && <HostWaiting state={state} onNewGame={refresh} />}
-        {auth === "in" && state && revealed && <HostResults state={state} onNewGame={refresh} />}
+        {auth === "in" && state && <RestartButton />}
+        {auth === "in" && state && !revealed && <HostWaiting state={state} />}
+        {auth === "in" && state && revealed && <HostResults state={state} />}
       </main>
     </>
   );
@@ -186,31 +195,57 @@ function Login({ onIn }: { onIn: () => Promise<void> }) {
   );
 }
 
-function NewGameLink({ onDone }: { onDone: () => Promise<void> }) {
+/** Host-only, top-right on every host screen. Nothing is reset until YES, RESTART is pressed. */
+function RestartButton() {
+  const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const close = () => {
+    if (busy) return;
+    setConfirming(false);
+    setError(null);
+  };
+  const restart = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await hostFetch<{ ok: boolean }>("/api/host/restart", { method: "POST" });
+      if (r.ok && r.data.ok) return goHome(); // keep "busy" until the page unloads
+      if (r.status === 401) return goHome(); // already logged out (another host tab restarted)
+      setError(r.data.error || "The restart failed. Nothing was reset — please try again.");
+    } catch {
+      setError("Could not reach the server. The game was NOT restarted — please try again.");
+    }
+    setBusy(false);
+  };
   return (
-    <button
-      type="button"
-      className="link-btn"
-      style={{ color: "var(--sea-300)", fontSize: 8 }}
-      disabled={busy}
-      onClick={async () => {
-        if (!window.confirm("Start a NEW game? All groups, players and depths of the current game will be cleared.")) return;
-        setBusy(true);
-        try {
-          await hostFetch("/api/host/new-game", { method: "POST" });
-          await onDone();
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      {busy ? "Opening…" : "Reset: start a new game"}
-    </button>
+    <>
+      <button type="button" className="px-btn ghost small-btn host-restart" onClick={() => setConfirming(true)}>
+        Restart
+      </button>
+      {confirming && (
+        <Modal title="ARE YOU SURE?" onClose={close} hideClose>
+          <p className="body-text" style={{ margin: "0 0 14px" }}>
+            Restarting will permanently clear all players, team scores, answer history, and game progress. This action cannot be undone.
+          </p>
+          <p role="alert" className="body-text" style={{ minHeight: 22, margin: "0 4px 6px", color: "var(--coral)", fontSize: 17 }}>
+            {error}
+          </p>
+          <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", flexWrap: "wrap" }}>
+            <button type="button" className="px-btn ghost small-btn" onClick={close} disabled={busy} autoFocus>
+              Cancel
+            </button>
+            <button type="button" className="px-btn coral" onClick={restart} disabled={busy}>
+              {busy ? "Restarting…" : "Yes, restart"}
+            </button>
+          </div>
+        </Modal>
+      )}
+    </>
   );
 }
 
-function HostWaiting({ state, onNewGame }: { state: HostState; onNewGame: () => Promise<void> }) {
+function HostWaiting({ state }: { state: HostState }) {
   const anyStarted = state.groups.some((g) => g.started);
   return (
     <div className="screen-in" style={{ display: "flex", flexDirection: "column", flex: 1, alignItems: "center" }}>
@@ -245,13 +280,12 @@ function HostWaiting({ state, onNewGame }: { state: HostState; onNewGame: () => 
         <p className="small" style={{ margin: "6px 0 2px" }}>
           The final leaderboard appears here automatically.
         </p>
-        <NewGameLink onDone={onNewGame} />
       </section>
     </div>
   );
 }
 
-function HostResults({ state, onNewGame }: { state: HostState; onNewGame: () => Promise<void> }) {
+function HostResults({ state }: { state: HostState }) {
   const rows = state.leaderboard!;
   const n = rows.length;
   return (
@@ -264,9 +298,6 @@ function HostResults({ state, onNewGame }: { state: HostState; onNewGame: () => 
           {winnerBanner(rows)}
         </h1>
         <Leaderboard rows={rows} animate big />
-        <div style={{ textAlign: "center" }}>
-          <NewGameLink onDone={onNewGame} />
-        </div>
       </section>
     </div>
   );

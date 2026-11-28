@@ -407,3 +407,90 @@ describe("history and reconnection", () => {
     void b;
   });
 });
+
+describe("host RESTART", () => {
+  const counts = async () => {
+    const { getDb } = await import("@/server/db");
+    const db = await getDb();
+    const [r] = await db.query<Record<string, number>>(
+      `select (select count(*)::int from sessions) as sessions, (select count(*)::int from groups) as groups,
+              (select count(*)::int from participants) as participants, (select count(*)::int from answers) as answers,
+              (select count(*)::int from dive_results) as results, (select count(*)::int from dive_attempts) as attempts,
+              (select count(*)::int from host_sessions) as hosts,
+              (select count(*)::int from groups where started_at is not null or finished_at is not null or roster_size is not null
+                 or current_index <> 0 or question_started_at is not null) as dirty_groups`,
+    );
+    return r;
+  };
+
+  it("wipes every player, group, depth, answer, timer and host login; old tokens can never come back", async () => {
+    const host = await import("@/server/host");
+    await host.hostLogin("test-host-pw");
+    const g1 = await fillGroup(1, 2);
+    const g2 = await fillGroup(2, 1);
+    const g3 = await fillGroup(3, 3);
+    const g4 = await fillGroup(4, 1);
+    await playGroup(g4, [3, null, 15, 25, 3, 3, 3]); // a finished group
+    await g.startGame(g1[0]);
+    await toSecond(g1[0], 4);
+    await right(g1[0]);
+    await wrong(g1[1]);
+    await g.startGame(g3[0]);
+    await toSecond(g3[0], 12);
+    await right(g3[2]);
+    await g.newGame({ open: true }); // an older archived game must be wiped too
+    await join(2);
+    const old = (await state(g1[0])).session.id;
+    expect((await counts()).results).toBeGreaterThan(0);
+
+    const { sessionId } = await g.restartGame();
+    expect(sessionId).not.toBe(old);
+    expect(await counts()).toEqual({ sessions: 1, groups: 4, participants: 0, answers: 0, results: 0, attempts: 0, hosts: 0, dirty_groups: 0 });
+
+    // fresh, CLOSED game: back to first-visit state
+    const st = await state(g1[0]);
+    expect(st.session).toMatchObject({ id: sessionId, opened: false, status: "open", groupsFinished: 0 });
+    expect(st.me).toBeNull();
+    expect(st.group).toBeNull();
+    expect(st.leaderboard).toBeNull();
+    expect(st.groupsOverview.map((x) => [x.members, x.started])).toEqual([[0, false], [0, false], [0, false], [0, false]]);
+    expect(QUESTIONS).toHaveLength(7); // content untouched
+
+    // old tabs: can't rejoin, start, answer, read history or re-create a score
+    for (const t of [...g1, ...g2, ...g3, ...g4]) {
+      await expect(join(1, t)).rejects.toThrow("Waiting for the host to open the game.");
+      await expect(g.startGame(t)).rejects.toThrow(/diver slot was not found/);
+      await expect(g.submitAnswer(t, QUESTIONS[0].id, QUESTIONS[0].aliases[0])).rejects.toThrow(/diver slot was not found/);
+      await expect(g.getHistory(t)).rejects.toThrow(/diver slot was not found/);
+    }
+    // even after the host reopens, old tokens get nothing back (they only create a NEW diver with a new token)
+    await host.hostLogin("test-host-pw");
+    const re = await join(1, g1[0], "Again");
+    expect(re).toMatchObject({ rejoined: false, groupNumber: 1, diverNumber: 1, sessionId });
+    expect(re.token).not.toBe(g1[0]);
+    expect((await counts()).results).toBe(0);
+
+    // a brand-new game plays normally
+    await g.startGame(re.token!);
+    await toSecond(re.token!, 3);
+    expect(await right(re.token!)).toMatchObject({ isCorrect: true, depthAwarded: 30, personalDepth: 30 });
+    expect((await state(re.token!)).group!.teamDepth).toBe(30);
+  });
+
+  it("submissions racing a restart either land before the wipe (and are wiped) or are rejected", async () => {
+    await open();
+    const ts = await fillGroup(1, 4);
+    await g.startGame(ts[0]);
+    await toSecond(ts[0], 5);
+    const q0 = QUESTIONS[0];
+    const results = await Promise.allSettled([
+      ...ts.map((t) => g.submitAnswer(t, q0.id, q0.aliases[0])),
+      g.restartGame(),
+      ...ts.map((t) => g.submitAnswer(t, q0.id, "definitely wrong")),
+    ]);
+    expect(results.find((r, i) => i === 4 && r.status === "fulfilled")).toBeTruthy();
+    for (const r of results) if (r.status === "rejected") expect(String(r.reason)).toMatch(/diver slot was not found|not open/);
+    const c = await counts();
+    expect(c).toMatchObject({ sessions: 1, participants: 0, results: 0, attempts: 0 });
+  });
+});

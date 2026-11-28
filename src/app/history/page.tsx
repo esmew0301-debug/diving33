@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { VISUAL_SCALE } from "@/components/Game";
 import OceanScene from "@/components/OceanScene";
-import { ApiError, api } from "@/lib/client";
+import { ApiError, api, getStored } from "@/lib/client";
+import { POLL_MS } from "@/lib/config";
 import type { HistoryEntry } from "@/lib/types";
 
 interface HistoryResponse {
@@ -25,6 +26,19 @@ export default function HistoryPage() {
     api<HistoryResponse>("/api/history")
       .then(setData)
       .catch((e) => setError(e instanceof ApiError ? e.message : "Could not load your dive log."));
+    // If the host RESTARTS the game while this log is open, go back to the HOST / PLAYER homepage.
+    const mine = getStored()?.sessionId;
+    if (!mine) return;
+    const id = setInterval(async () => {
+      if (document.hidden) return;
+      try {
+        const st = await api<{ session: { id: string } }>("/api/state");
+        if (st.session.id !== mine) window.location.replace("/");
+      } catch {
+        /* offline: try again next tick */
+      }
+    }, POLL_MS);
+    return () => clearInterval(id);
   }, []);
 
   const finalDepth = data?.personalDepth ?? 0;
