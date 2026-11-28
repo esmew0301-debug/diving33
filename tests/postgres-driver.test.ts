@@ -50,3 +50,38 @@ describe("postgres.js driver (production path)", () => {
     expect(h.entries[1]).toMatchObject({ myAnswer: null, attempts: [] });
   });
 });
+
+describe("host RESTART on the production driver", () => {
+  it("wipes the game atomically and invalidates old tokens", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    let T = Date.now() + 3600_000;
+    const at = (d: number) => vi.setSystemTime((T += d));
+    at(0);
+    process.env.HOST_PASSWORD = "pg-test-pw";
+    const host = await import("@/server/host");
+    await g.newGame({ groupCount: 4, groupCapacity: 4 }); // the previous test left a finished game
+    await host.hostLogin("pg-test-pw");
+    const a = await g.joinGroup({ groupNumber: 1, name: "Ana" });
+    const b = await g.joinGroup({ groupNumber: 3, name: "Bo" });
+    await g.startGame(a.token);
+    at(3000 + 2000);
+    expect((await g.submitAnswer(a.token, QUESTIONS[0].id, "CO2")).depthAwarded).toBe(30);
+    const old = (await g.getPublicState(a.token)).session.id;
+
+    const { sessionId } = await g.restartGame();
+    expect(sessionId).not.toBe(old);
+    const { getDb } = await import("@/server/db");
+    const db = await getDb();
+    expect(db.driver).toBe("postgres");
+    const [c] = await db.query<Record<string, number>>(
+      `select (select count(*)::int from sessions) s, (select count(*)::int from groups) g, (select count(*)::int from participants) p,
+              (select count(*)::int from dive_results) r, (select count(*)::int from dive_attempts) a, (select count(*)::int from host_sessions) h`,
+    );
+    expect(c).toEqual({ s: 1, g: 4, p: 0, r: 0, a: 0, h: 0 });
+    const st = await g.getPublicState(a.token);
+    expect(st).toMatchObject({ me: null, group: null, leaderboard: null, session: { id: sessionId, opened: false } });
+    await expect(g.submitAnswer(a.token, QUESTIONS[0].id, "CO2")).rejects.toThrow(/diver slot was not found/);
+    await expect(g.joinGroup({ groupNumber: 3, name: "Bo", token: b.token })).rejects.toThrow(/Waiting for the host/);
+    delete process.env.HOST_PASSWORD;
+  });
+});

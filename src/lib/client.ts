@@ -30,8 +30,11 @@ export function writeStored(v: Stored | null) {
 }
 
 let memoryToken: Stored | null = null;
+export function getStored(): Stored | null {
+  return readStored() ?? memoryToken;
+}
 export function getToken(): string | null {
-  return (readStored() ?? memoryToken)?.token ?? null;
+  return getStored()?.token ?? null;
 }
 export function setToken(v: Stored | null) {
   memoryToken = v;
@@ -89,8 +92,8 @@ export function useLiveState() {
       const s = await api<PublicState>("/api/state");
       const recv = Date.now();
       offsetRef.current = s.serverNow - (sent + recv) / 2;
-      // The stored token belongs to an older session: forget it.
-      const stored = readStored();
+      // The stored token belongs to an older session (host restarted / new game): forget it.
+      const stored = getStored();
       if (stored && stored.sessionId !== s.session.id) setToken(null);
       setState(s);
       setOffline(false);

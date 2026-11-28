@@ -37,6 +37,16 @@ export default function Game() {
   const [floor, setFloor] = useState({ sid: "", d: 0 });
 
   const s = state?.session;
+  // The server's game session changed (host RESTART): everyone goes back to the HOST / PLAYER screen.
+  const [sid, setSid] = useState<string | null>(null);
+  if (s && s.id !== sid) {
+    if (sid !== null) {
+      setChosePlayer(false);
+      setFeedback(null);
+      setHowTo(false);
+    }
+    setSid(s.id);
+  }
   const me = state?.me ?? null;
   let depth = me?.personalDepth ?? 0;
   if (s && me) {

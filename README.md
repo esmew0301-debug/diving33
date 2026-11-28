@@ -41,7 +41,7 @@ The host leaderboard deliberately waits for all four groups. To see the reveal w
 DEV_REVEAL_STARTED_GROUPS=1 npm run dev
 ```
 
-After a rehearsal, start a clean game with the small **"Reset: start a new game"** link on the host screen (asks for confirmation), or stop the server and run `npm run reset`.
+After a rehearsal, press **RESTART** (top-right of every host screen) and confirm **YES, RESTART**. It permanently deletes every player, group roster, depth, answer, timer and leaderboard from the database (questions and settings are kept), logs the host out, and sends every open device — host and players — back to the HOST / PLAYER homepage automatically. Old tabs can't restore a previous player or score. Log in as HOST again to open the new game. (Alternatively stop the server and run `npm run reset`.)
 
 ---
 
@@ -63,7 +63,7 @@ On Vercel, the app refuses to run without a database (serverless functions have 
 
 ## 3. Classroom runbook
 
-1. Before class: open `/host`, log in, and press **Reset: start a new game** to clear rehearsal data. Keep the host tab open and share that screen.
+1. Before class: open `/host`, log in, and press **RESTART → YES, RESTART** to clear rehearsal data, then log in as HOST again. Keep the host tab open and share that screen.
 2. Show the QR/link. Students tap **PLAYER**, pick their group, enter their name.
 3. Tell each group to wait until all teammates appear in the waiting room, then one person presses **Start game** (late students can't join a started group).
 4. The host screen shows "THE CHALLENGE IS IN PROGRESS" and "N of 4 teams finished" (no scores).

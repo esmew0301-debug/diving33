@@ -744,6 +744,18 @@ body {
   background: var(--cyan);
 }
 
+/* host-only RESTART (top-right, every host screen) */
+.px-btn.host-restart {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  z-index: 45;
+  margin: 4px;
+  min-height: 34px;
+  padding: 8px 12px 6px;
+  font-size: 9px;
+}
+
 /* ---------- modal ---------- */
 .modal-back {
   position: fixed;
