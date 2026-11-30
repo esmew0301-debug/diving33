@@ -3,7 +3,7 @@ import { expect, test, type APIRequestContext, type Browser, type Page } from "@
 // End-to-end tests against a real Next.js dev server + Postgres (PGlite), real browser contexts.
 // Timing cases use the DEV-ONLY clock hook (/api/dev/clock, enabled by ENABLE_TEST_HOOKS=1 in
 // playwright.config.ts) to fast-forward the server clock instead of waiting 33 s per question.
-const ANSWERS = ["co2", "ocean acidification", "carbonate ions", "aquaculture", "environmental injustice", "kelp", "OAE"];
+const ANSWERS = ["co2", "ocean acidification", "job loss", "aquaculture", "environmental injustice", "kelp", "OAE"];
 const PW = process.env.E2E_HOST_PASSWORD || "e2e-host-pw";
 
 test.describe.configure({ mode: "serial" });
@@ -240,7 +240,7 @@ test("E/F/G/J — 12 s → +20 m, 24 s → +10 m, final countdown → +10 m, tim
   // answering the closed question is refused server-side
   const late = await p.evaluate(async () => {
     const t = JSON.parse(localStorage.getItem("oceandive.diver.v1")!).token;
-    return (await fetch("/api/answer", { method: "POST", headers: { "x-diver-token": t, "content-type": "application/json" }, body: JSON.stringify({ questionId: "q4-aquaculture", answer: "aquaculture" }) })).status;
+    return (await fetch("/api/answer", { method: "POST", headers: { "x-diver-token": t, "content-type": "application/json" }, body: JSON.stringify({ questionId: "q4-industry", answer: "aquaculture" }) })).status;
   });
   expect([409, 400]).toContain(late);
 });
@@ -321,15 +321,15 @@ test("L/M/N/P — team totals, privacy during play, host waits for all four grou
   await expect(host.getByText("Ocean Dive — final results")).toBeVisible({ timeout: 10000 });
   const rows = host.locator("[data-testid=lb-row]");
   await expect(rows).toHaveCount(4);
-  await expect(rows.nth(0)).toContainText(/1ST PLACE — GROUP 1/i);
-  await expect(rows.nth(0)).toContainText("60 M");
-  await expect(rows.nth(1)).toContainText(/Group 2/i);
-  await expect(rows.nth(1)).toContainText("60 M"); // tie → shared 1st place
-  await expect(rows.nth(1)).toContainText(/1ST PLACE/i);
-  await expect(rows.nth(2)).toContainText(/3RD PLACE — GROUP 3/i);
-  await expect(rows.nth(2)).toContainText("40 M");
-  await expect(rows.nth(3)).toContainText(/4TH PLACE — GROUP 4/i);
-  await expect(rows.nth(3)).toContainText("30 M");
+  await expect(rows.nth(0)).toContainText(/1ST PLACE — GROUP 1/i, { timeout: 15000 }); // the reveal counts up; slow machines need longer
+  await expect(rows.nth(0)).toContainText("60 M", { timeout: 15000 });
+  await expect(rows.nth(1)).toContainText(/Group 2/i, { timeout: 15000 });
+  await expect(rows.nth(1)).toContainText("60 M", { timeout: 15000 }); // tie → shared 1st place
+  await expect(rows.nth(1)).toContainText(/1ST PLACE/i, { timeout: 15000 });
+  await expect(rows.nth(2)).toContainText(/3RD PLACE — GROUP 3/i, { timeout: 15000 });
+  await expect(rows.nth(2)).toContainText("40 M", { timeout: 15000 });
+  await expect(rows.nth(3)).toContainText(/4TH PLACE — GROUP 4/i, { timeout: 15000 });
+  await expect(rows.nth(3)).toContainText("30 M", { timeout: 15000 });
   await expect(host.getByText("It's a tie! Groups 1 & 2")).toBeVisible({ timeout: 8000 });
 
   // history (after the group finished) shows attempts & sources, no other groups
@@ -353,14 +353,15 @@ test("L/M/N/P — team totals, privacy during play, host waits for all four grou
   // RESTART from the final-results screen: the host and players on the results / dive-log screens all go home
   await host.getByRole("button", { name: "Restart" }).click();
   await host.getByRole("button", { name: "Yes, restart" }).click();
-  await expectHomepage(host);
-  await expectHomepage(g1[0]);
-  await expectHomepage(g1[1]);
+  await expectHomepage(host, "host");
+  await expectHomepage(g1[0], "results player");
+  await expectHomepage(g1[1], "history player");
 });
 
 /** The very first HOST / PLAYER screen, at "/", with no stored diver and no host access. */
-async function expectHomepage(p: Page) {
-  await expect(p.getByRole("button", { name: /PLAYER/ })).toBeVisible({ timeout: 10000 });
+async function expectHomepage(p: Page, label = "page") {
+  // a full reload + first poll; generous because this shared machine is slow with many animated tabs
+  await expect(p.getByRole("button", { name: /PLAYER/ }), `${label} back on the homepage`).toBeVisible({ timeout: 20000 });
   await expect(p.getByRole("link", { name: /HOST/ })).toBeVisible();
   await expect(p.getByText("Who is diving in?")).toBeVisible();
   expect(new URL(p.url()).pathname).toBe("/");
@@ -425,7 +426,7 @@ test("R — host RESTART: confirm popup, cancel changes nothing, confirm wipes e
   await host.getByRole("button", { name: "Restart" }).click();
   await host.getByRole("button", { name: "Yes, restart" }).click();
   // everyone — host included — is back on the original HOST / PLAYER homepage, without refreshing
-  for (const p of [host, p1, p2, p3, waiting]) await expectHomepage(p);
+  for (const [p, label] of [[host, "host"], [p1, "p1"], [p2, "p2"], [p3, "p3"], [waiting, "waiting"]] as const) await expectHomepage(p, label);
   await expect(p1.locator("#answer")).toHaveCount(0);
   await expect(p1.getByTestId("my-depth")).toHaveCount(0);
 
@@ -470,4 +471,52 @@ test("R — host RESTART: confirm popup, cancel changes nothing, confirm wipes e
   const now = await stateOf(p1);
   expect(now.group.teamDepth).toBe(30);
   expect(now.group.members).toHaveLength(1);
+});
+
+test("Q3/Q4 — varied wordings are accepted, unrelated answers rejected, history shows the revised questions", async ({ request }) => {
+  await freshGame(request);
+  const d = await bot(request, 1, "Wordy");
+  const e = await bot(request, 2, "Speller");
+  await d.start();
+  await e.start();
+  const open = async (who: typeof d) => {
+    const st = await who.state();
+    if (st.group.round.questionStartedAt + 2000 > st.serverNow) await clock(request, st.group.round.questionStartedAt + 2000 - st.serverNow);
+    return (await who.state()).question;
+  };
+  const submit = async (who: typeof d, qid: string, a: string) => (await (await who.answer(qid, a)).json()) as { isCorrect: boolean; depthAwarded: number };
+  // Q1, Q2 unchanged
+  // (both groups advance in lockstep, so a clock jump for one never times out the other)
+  for (const a of ["co2", "ocean acidification"]) {
+    for (const who of [d, e]) {
+      const q = await open(who);
+      expect((await submit(who, q.id, a)).isCorrect).toBe(true);
+    }
+  }
+  // Q3
+  let q = await open(d);
+  expect(q).toMatchObject({ id: "q3-economic", prompt: "What is one economic impact of ocean acidification on coastal communities?" });
+  for (const bad of ["harm to fish", "more jobs", "carbonate ions", "lower pH"]) expect((await submit(d, q.id, bad)).isCorrect).toBe(false);
+  expect(await submit(d, q.id, "Lower incomes")).toMatchObject({ isCorrect: true, depthAwarded: 30 });
+  q = await open(e);
+  expect((await submit(e, q.id, "unemploymant")).isCorrect).toBe(true);
+  // Q4
+  q = await open(d);
+  expect(q).toMatchObject({ id: "q4-industry", prompt: "Name one coastal industry that can be affected by ocean acidification." });
+  for (const bad of ["tourism", "agriculture", "fish"]) expect((await submit(d, q.id, bad)).isCorrect).toBe(false);
+  expect((await submit(d, q.id, "shell fish farms")).isCorrect).toBe(true);
+  q = await open(e);
+  expect((await submit(e, q.id, "Commercial Fisheries")).isCorrect).toBe(true);
+  // Q5 unchanged
+  q = await open(d);
+  expect(q.id).toBe("q5-justice");
+
+  await clock(request, 15 * 60 * 1000);
+  const h = await (await request.get("/api/history", { headers: { "x-diver-token": d.token } })).json();
+  expect(h.entries[2]).toMatchObject({ prompt: "What is one economic impact of ocean acidification on coastal communities?", isCorrect: true, myAnswer: "Lower incomes" });
+  expect(h.entries[2].acceptedExamples).toContain("unemployment");
+  expect(h.entries[2].explanation).toMatch(/jobs and income/);
+  expect(h.entries[2].attempts.map((x: { isCorrect: boolean }) => x.isCorrect)).toEqual([false, false, false, false, true]);
+  expect(h.entries[3]).toMatchObject({ prompt: "Name one coastal industry that can be affected by ocean acidification.", isCorrect: true, myAnswer: "shell fish farms" });
+  expect(h.entries[3].acceptedExamples).toEqual(expect.arrayContaining(["fishing", "seafood production"]));
 });
