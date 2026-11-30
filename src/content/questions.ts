@@ -13,6 +13,8 @@ import "server-only";
  *  - `aliases` are the AUTHORITATIVE accepted answers. Matching is exact after
  *    normalization (case, spacing, punctuation, accents, CO₂→co2, etc.).
  *    If the class finds a reasonable synonym you forgot, add it here and redeploy.
+ *  - Q3 and Q4 (open "name one …" questions) use mode "flexible": every alias, plural/typo
+ *    variants, and keyword rules (e.g. any income/jobs word + any loss word) count as correct.
  *  - `acceptedAnswerPolicy.maxEditDistance` enables small-typo tolerance for that
  *    question only. Leave it at 0 (strict) unless the typo cannot turn into a
  *    different scientific term.
@@ -22,12 +24,17 @@ import "server-only";
 export type QuestionCategory = "problem" | "solution";
 
 export interface AcceptedAnswerPolicy {
-  /** "exact" = normalized exact match against canonicalAnswer + aliases. */
-  mode: "exact";
+  /**
+   * "exact" = normalized exact match against canonicalAnswer + aliases.
+   * "flexible" = also plural/typo-tolerant and keyword `rules` (open "name one …" questions, see normalize.ts).
+   */
+  mode: "exact" | "flexible";
   /** Optional bounded typo tolerance (Levenshtein) for longer aliases only. 0 = strict. */
   maxEditDistance: 0 | 1 | 2;
   /** Minimum alias length (after normalization) before typo tolerance applies. */
   minLengthForTypos: number;
+  /** Required when mode is "flexible": the answer is correct if every slot of ANY rule has one of its words. */
+  flexible?: { rules: string[][][]; maxWords: number };
 }
 
 export interface QuestionDefinition {
@@ -79,41 +86,90 @@ export const QUESTIONS: QuestionDefinition[] = [
     acceptedAnswerPolicy: STRICT,
   },
   {
-    id: "q3-carbonate",
+    id: "q3-economic",
     order: 3,
     category: "problem",
     categoryLabel: "Problem background",
-    prompt:
-      "Which ions become less available for oysters and corals to build shells and skeletons as ocean acidification increases?",
-    canonicalAnswer: "Carbonate ions",
-    aliases: ["carbonate ions", "carbonate ion", "carbonate", "CO3 2-", "CO₃²⁻"],
+    prompt: "What is one economic impact of ocean acidification on coastal communities?",
+    canonicalAnswer: "Job loss or lost income (e.g., less seafood to sell)",
+    aliases: [
+      "job loss",
+      "unemployment",
+      "loss of income",
+      "reduced income",
+      "reduced seafood production",
+      "declining fishing revenue",
+      "economic losses",
+    ],
     explanation:
-      "When CO₂ reacts with seawater, the resulting chemical shift reduces carbonate-ion availability. Many shell-building organisms use calcium and carbonate to produce calcium carbonate; less available carbonate can make calcification harder.",
-    referenceLabel: "NOAA — Ocean Acidification; Doney et al. (2020)",
+      "Many coastal communities depend on fishing and shellfish harvesting for jobs and income. When acidification harms shellfish and the food webs that support fisheries, harvests and seafood production can fall, which can mean lost revenue, lower incomes and fewer jobs. Communities that rely most on marine resources and have the least capacity to adapt face the largest risks.",
+    referenceLabel: "NOAA — Ocean Acidification; Ekstrom et al. (2015), Nature Climate Change",
     referenceUrl: "https://www.noaa.gov/education/resource-collections/ocean-coasts/ocean-acidification",
-    acceptedAnswerPolicy: STRICT,
+    acceptedAnswerPolicy: {
+      mode: "flexible",
+      maxEditDistance: 0,
+      minLengthForTypos: 99,
+      flexible: {
+        maxWords: 12,
+        rules: [
+          // jobs, money, business or the economy get hurt
+          [
+            ["job", "employment", "work", "livelihood", "career", "income", "revenue", "profit", "earning", "wage", "salary", "money", "sale", "business",
+             "industry", "tourism", "economic", "economy", "financial", "monetary", "gdp"],
+            ["loss", "lose", "losing", "lost", "fewer", "less", "lower", "reduce", "reduced", "reducing", "reduction", "decline", "declining", "declined",
+             "decrease", "decreased", "decreasing", "drop", "dropping", "fall", "falling", "cut", "shrink", "shrinking", "collapse", "collapsing", "smaller",
+             "damage", "damaged", "hurt", "harm", "harmed", "downturn", "suffer", "suffering", "worse", "struggle", "struggling"],
+          ],
+          // less seafood / catch / production to sell
+          [
+            ["seafood", "fish", "fishing", "fishery", "shellfish", "oyster", "catch", "harvest", "production", "supply", "yield"],
+            ["loss", "lose", "losing", "lost", "fewer", "less", "lower", "reduce", "reduced", "reducing", "reduction", "decline", "declining", "declined",
+             "decrease", "decreased", "decreasing", "drop", "dropping", "fall", "falling", "cut", "shrink", "shrinking", "collapse", "collapsing", "smaller"],
+          ],
+          [["unemployment", "unemployed", "jobless", "joblessness", "layoff", "laid", "poverty", "recession"]],
+          // costs go up
+          [["price", "cost", "expense"], ["higher", "high", "rise", "rising", "increase", "increased", "increasing", "more", "expensive", "up"]],
+        ],
+      },
+    },
   },
   {
-    id: "q4-shellfish",
+    id: "q4-industry",
     order: 4,
     category: "problem",
     categoryLabel: "Problem background",
-    prompt: "What coastal industry can suffer when acidic seawater harms oyster larvae and shellfish hatcheries?",
-    canonicalAnswer: "Shellfish farming / aquaculture",
+    prompt: "Name one coastal industry that can be affected by ocean acidification.",
+    canonicalAnswer: "Fishing, shellfish/oyster farming (aquaculture) or the seafood industry",
     aliases: [
+      "fishing",
+      "commercial fishing",
+      "fisheries",
+      "fish farming",
       "shellfish farming",
-      "shellfish industry",
       "oyster farming",
-      "oyster industry",
       "aquaculture",
-      "seafood farming",
-      "shellfish aquaculture",
+      "seafood industry",
+      "seafood production",
     ],
     explanation:
-      "Pacific Northwest oyster hatcheries experienced severe early-life-stage production problems associated with unfavorable seawater chemistry. This affected shellfish businesses, which responded with better monitoring and treatment practices. This does not mean every kind of fishing is harmed to the same extent.",
+      "Fisheries, shellfish and oyster farms (aquaculture) and the wider seafood industry depend on healthy marine life. Acidified seawater makes it harder for oysters, clams and other shell-builders to form shells, and Pacific Northwest oyster hatcheries suffered severe larval die-offs linked to corrosive water. Businesses responded with better monitoring and water treatment. This does not mean every kind of fishing is harmed to the same extent.",
     referenceLabel: "Barton et al. (2015), Oceanography",
     referenceUrl: "https://doi.org/10.5670/oceanog.2015.38",
-    acceptedAnswerPolicy: STRICT,
+    acceptedAnswerPolicy: {
+      mode: "flexible",
+      maxEditDistance: 0,
+      minLengthForTypos: 99,
+      flexible: {
+        maxWords: 8,
+        rules: [
+          [["fishing", "fishery", "fisherman", "fishermen", "fisher", "aquaculture", "mariculture", "shellfish", "oyster", "seafood"]],
+          [
+            ["fish", "clam", "mussel", "scallop", "crab", "lobster", "shrimp"],
+            ["farm", "farming", "industry", "business", "market", "trade", "processing", "hatchery", "harvesting", "harvest", "production", "sector", "company", "commercial"],
+          ],
+        ],
+      },
+    },
   },
   {
     id: "q5-justice",

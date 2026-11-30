@@ -51,15 +51,53 @@ describe("question bank", () => {
 describe("answer matching", () => {
   it.each([
     ["q1-co2", "CO2"], ["q1-co2", "co₂"], ["q1-co2", " Carbon dioxide "], ["q1-co2", "c o 2"], ["q1-co2", "carbon dioxide (CO2)"],
-    ["q2-acidification", "Ocean Acidification"], ["q3-carbonate", "carbonate"], ["q3-carbonate", "CO3^2-"],
-    ["q4-shellfish", "Aquaculture"], ["q4-shellfish", "oyster farming"], ["q5-justice", "environmental injustice"],
+    ["q2-acidification", "Ocean Acidification"], ["q4-industry", "Aquaculture"], ["q4-industry", "oyster farming"], ["q5-justice", "environmental injustice"],
     ["q6-kelp-seagrass", "Sea-grass"], ["q6-kelp-seagrass", "KELP"], ["q7-oae", "O.A.E."], ["q7-oae", "ocean alkalinity enhancement"],
   ])("%s accepts %s", (id, input) => expect(accepts(id, input)).toBe(true));
 
   it.each([
     ["q1-co2", "carbon"], ["q1-co2", "methane"], ["q1-co2", "carbon monoxide"], ["q1-co2", "co"], ["q1-co2", ""],
-    ["q2-acidification", "acid rain"], ["q2-acidification", "ocean"], ["q3-carbonate", "calcium"], ["q3-carbonate", "bicarbonate"],
-    ["q4-shellfish", "fishing"], ["q4-shellfish", "tourism"], ["q5-justice", "justice"], ["q6-kelp-seagrass", "coral"],
+    ["q2-acidification", "acid rain"], ["q2-acidification", "ocean"], ["q4-industry", "tourism"], ["q5-justice", "justice"], ["q6-kelp-seagrass", "coral"],
     ["q6-kelp-seagrass", "kelp and coral"], ["q7-oae", "ocean acidification"], ["q7-oae", "alkalinity"],
   ])("%s rejects %s", (id, input) => expect(accepts(id, input)).toBe(false));
+});
+
+describe("Q3 — economic impact (flexible)", () => {
+  const ok = [
+    // the listed answers, in many spellings / wordings
+    "Job loss", "job losses", "jobs lost", "loss of jobs", "lost jobs", "losing jobs", "fewer jobs", "JOB-LOSS", "  job   loss ",
+    "Unemployment", "unemployed fishermen", "unemploymant", "layoffs",
+    "Loss of income", "income loss", "lost income", "less income", "lower incomes", "reduced income", "Reduced Income", "income reduction", "incomes decline", "less money",
+    "Reduced seafood production", "reduced sea food production", "seafood production decreases", "less seafood", "lower seafood production", "smaller harvests", "less catch", "fewer shellfish to sell",
+    "Declining fishing revenue", "decline in fishing revenue", "fishing revenue declines", "lower revenue", "loss of revenue", "revenue loss", "less profit", "lower profits",
+    "Economic losses", "economic loss", "economic lost", "econimic losses", "economic damage", "financial loss", "the economy suffers", "economic decline",
+    "fishing industry hurt", "loss of tourism", "higher seafood prices", "rising costs",
+  ];
+  const no = ["", "fishing", "aquaculture", "seafood", "ocean acidification", "lower pH", "coral bleaching", "more jobs", "increased income", "harm to fish",
+    "fish die", "damaged shells", "habitat loss", "loss of biodiversity", "carbonate ions", "co2", "pollution", "jobs", "income", "money"];
+  it.each(ok)("accepts %j", (a) => expect(accepts("q3-economic", a)).toBe(true));
+  it.each(no)("rejects %j", (a) => expect(accepts("q3-economic", a)).toBe(false));
+});
+
+describe("Q4 — coastal industry (flexible)", () => {
+  const ok = [
+    "Fishing", "fishing industry", "fishin", "FISHING", "Commercial fishing", "commercial fisheries", "Fisheries", "fishery", "fisherys", "fishermen",
+    "Fish farming", "fish farms", "fish farm", "Shellfish farming", "shell fish farming", "shellfish farms", "shellfish", "shellfish industry", "shelfish farming",
+    "Oyster farming", "oyster farms", "oysters", "oyster industry", "oyster hatcheries", "Aquaculture", "aquaculter", "aqua culture", "mariculture",
+    "Seafood industry", "sea food industry", "seafood", "Seafood production", "seafood businesses", "clam farming", "mussel farms", "crab fishing",
+  ];
+  const no = ["", "tourism", "shipping", "oil drilling", "farming", "agriculture", "fish", "ocean acidification", "job loss", "coral reefs", "carbonate", "boats", "kelp"];
+  it.each(ok)("accepts %j", (a) => expect(accepts("q4-industry", a)).toBe(true));
+  it.each(no)("rejects %j", (a) => expect(accepts("q4-industry", a)).toBe(false));
+});
+
+describe("Q1, Q2, Q5–Q7 stay strict", () => {
+  it("exact questions don't get plural/typo/keyword matching", () => {
+    expect(accepts("q1-co2", "carbon dioxides")).toBe(false);
+    expect(accepts("q2-acidification", "ocean acidifcation")).toBe(false);
+    expect(accepts("q6-kelp-seagrass", "kelps")).toBe(false);
+    for (const id of ["q1-co2", "q2-acidification", "q5-justice", "q6-kelp-seagrass", "q7-oae"]) {
+      expect(QUESTIONS.find((q) => q.id === id)!.acceptedAnswerPolicy.mode).toBe("exact");
+    }
+  });
 });
